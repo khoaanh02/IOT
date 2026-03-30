@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🚦 Smart Traffic System (MQTT) – MCU-FPGA Hà Nội 2026</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;600;700&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="sidebar-overlay" class="sidebar-overlay" onclick="toggleMenu()"></div>
+<div id="sidebar-menu" class="sidebar">
+    <div class="sidebar-header">
+        <h2>TÍNH NĂNG</h2>
+        <div class="close-sidebar" onclick="toggleMenu()">✖</div>
+    </div>
+    <a class="sidebar-item" onclick="openFullscreenMap()">🗺️ Bản Đồ Mật Độ Giao Thông</a>
+</div>
+
+<header>
+  <div style="display:flex; align-items:center; gap:15px;">
+    <div class="menu-btn" onclick="toggleMenu()" title="Mở Menu">☰</div>
+    <div>
+      <h1>🚦 SMART TRAFFIC SYSTEM</h1>
+      <div style="font-size:13px;color:var(--muted);letter-spacing:1px;margin-top:2px;">MCU-FPGA HA NOI 2026 · SEEE · HUST</div>
+    </div>
+  </div>
+  <div id="clock">--:--:--</div>
+  <div class="header-meta">
+    <div id="mcu-status">MQTT: <span style="color:var(--yellow)">● Đang kết nối...</span></div>
+    <div id="cam-header-status">CAM: <span style="color:var(--muted)">● Tắt</span></div>
+  </div>
+</header>
+
+<div id="snap-flash"></div>
+
+<div id="override-modal-backdrop">
+  <div id="override-modal">
+    <div class="modal-title" id="modal-title">⚡ ĐÈN ĐỎ – NHẬP THỜI GIAN</div>
+    <div class="modal-sub">Nhập số giây muốn giữ trạng thái này</div>
+    <div class="modal-input-wrap">
+      <input id="override-time-input" type="number" min="1" max="300" value="30">
+      <span class="modal-unit">giây</span>
+    </div>
+    <div class="modal-range-hint">Tối thiểu: 1s · Tối đa: 300s</div>
+    <div class="modal-quick-btns" id="modal-quick-btns"></div>
+    <div class="modal-actions">
+      <button class="modal-btn-cancel" id="modal-btn-cancel">✕ Hủy</button>
+      <button class="modal-btn-confirm" id="modal-btn-confirm">⚡ XÁC NHẬN</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast">
+  <div class="toast-title" id="toast-title"></div>
+  <div class="toast-body"  id="toast-body"></div>
+</div>
+
+<div class="main">
+  <div class="panel">
+    <div class="panel-title">🚦 Đèn Giao Thông</div>
+
+    <div class="dual-lights-row">
+      <div class="light-col">
+        <div class="light-col-label">NGÃ 1</div>
+        <div class="light-housing" id="housing-ng1">
+          <div class="light" id="light-red"></div>
+          <div class="light" id="light-yellow"></div>
+          <div class="light" id="light-green"></div>
+        </div>
+        <div class="light-info">
+          <div class="state-label-sm" id="state-label" style="color:var(--red)">ĐỎ</div>
+          <div class="state-timer-sm" id="timer-display">30</div>
+          <div class="timer-label-sm">GIÂY CÒN LẠI</div>          
+        </div>
+      </div>
+      <div class="light-col">
+        <div class="light-col-label">NGÃ 2</div>
+        <div class="light-housing" id="housing-ng2">
+          <div class="light" id="ng2-light-red"></div>
+          <div class="light" id="ng2-light-yellow"></div>
+          <div class="light" id="ng2-light-green"></div>
+        </div>
+        <div class="light-info">
+          <div class="state-label-sm" id="ng2-state-label" style="color:var(--muted)">–</div>
+          <div class="state-timer-sm" id="ng2-timer-display" style="color:var(--muted)">–</div>
+          <div class="timer-label-sm">GIÂY CÒN LẠI</div>        
+        </div>
+      </div>
+    </div>
+
+    <div class="override-grid" style="margin-top: 10px;">
+        <button class="btn btn-green" id="btn-start" style="grid-column: span 2;">▶ Khởi chạy Web Timer</button>
+        <button class="btn btn-red" id="btn-stop" disabled>⏹ Dừng</button>
+    </div>
+
+    <div style="font-family:'Orbitron',monospace;font-size:12px;font-weight:700;letter-spacing:2px;color:var(--accent);padding-bottom:6px;border-bottom:1px solid var(--border);margin-top: 10px;">
+      🌐 KẾT NỐI BROKER
+    </div>
+    <div class="input-row" style="margin-top: 6px;">
+      <div style="flex:1; padding: 7px 10px; background: #060b14; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: 'Share Tech Mono', monospace; font-size: 12px; text-align: center;">
+        broker.hivemq.com : 8884
+      </div>
+      <button class="btn btn-blue" id="btn-mqtt" style="width:auto;padding:7px 12px;white-space:nowrap;" onclick="connectMQTT()">Kết nối lại</button>
+    </div>
+
+    <details>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">⚠️ MÔ PHỎNG VI PHẠM</summary>
+      <div style="margin-top:6px; display:flex; gap:6px;">
+        <button class="btn btn-redvio" id="btn-red-vio">🔴 Vượt đèn đỏ</button>
+        <button class="btn btn-yellow" id="btn-lane-vio">⚠️ Đi sai làn</button>
+      </div>
+    </details>
+
+    <details>
+        <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">⚡ GHI ĐÈ THỦ CÔNG (OVERRIDE)</summary>
+        <div class="override-grid" style="margin-top:6px;">
+          <button class="btn btn-override-red" id="btn-force-red">🔴 ĐỎ</button>
+          <button class="btn btn-override-yellow" id="btn-force-yellow">🟡 VÀNG</button>
+          <button class="btn btn-override-green" id="btn-force-green">🟢 XANH</button>
+        </div>
+    </details>
+
+    <details open>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">🚦 ĐIỀU HƯỚNG ƯU TIÊN</summary>
+      <div style="background:#060b14;border:1px solid var(--border);border-radius:6px;padding:8px; margin-top:6px;">
+      <div style="font-size:10px;color:#7ad4ff;margin-bottom:6px;font-family:'Share Tech Mono',monospace;">NGÃ 1</div>
+      <div class="config-grid">
+        <div><div class="config-label" style="color:#ff9999;">🔴 ĐỎ (s)</div><input class="config-input" id="cfg-do1" type="number" value="33" min="1" max="99"></div>
+        <div><div class="config-label" style="color:#ffd700;">🟡 VÀNG (s)</div><input class="config-input" id="cfg-vang1" type="number" value="3" min="1" max="10"></div>
+        <div><div class="config-label" style="color:#00e676;">🟢 XANH (s)</div><input class="config-input" id="cfg-xanh1" type="number" value="30" min="1" max="99"></div>        
+      </div>
+      <button class="btn btn-blue" id="btn-send-ng1" style="margin-top:8px;font-size:12px;">📤 ĐIỀU HƯỚNG NGÃ 1</button>
+    </div>
+
+    <div style="background:#060b14;border:1px solid var(--border);border-radius:6px;padding:8px; margin-top:6px;">
+      <div style="font-size:10px;color:#7ad4ff;margin-bottom:6px;font-family:'Share Tech Mono',monospace;">NGÃ 2</div>
+      <div class="config-grid">
+        <div><div class="config-label" style="color:#ff9999;">🔴 ĐỎ (s)</div><input class="config-input" id="cfg-do2" type="number" value="30" min="1" max="99"></div>
+        <div><div class="config-label" style="color:#ffd700;">🟡 VÀNG (s)</div><input class="config-input" id="cfg-vang2" type="number" value="3" min="1" max="10"></div>
+        <div><div class="config-label" style="color:#00e676;">🟢 XANH (s)</div><input class="config-input" id="cfg-xanh2" type="number" value="33" min="1" max="99"></div>    
+      </div>
+      <button class="btn btn-blue" id="btn-send-ng2" style="margin-top:8px;font-size:12px;">📤 ĐIỀU HƯỚNG NGÃ 2</button>
+    </div>
+    <button class="btn btn-green" id="btn-send-all" style="font-size:12px; margin-top:6px;">📤 ĐIỀU HƯỚNG CẢ 2 NGÃ </button>
+    </details>
+
+    <details open>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">📥 NHẬN TÍN HIỆU TỪ MCU</summary>
+      <div style="margin-top:6px;">
+        <div id="uart-rx-display" style="font-family:'Share Tech Mono',monospace;font-size:12px;background:#04100a;padding:8px 10px;border-radius:4px;border:1px solid #0a3a1a;min-height:50px;">
+          <div style="color:var(--muted);font-size:11px;">Chờ dữ liệu từ MCU...</div>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">📟 NHẬT KÝ MQTT</summary>
+      <div style="margin-top:6px;"><div id="mcu-log"></div></div>
+    </details>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">📷 Camera Trực Tiếp</div>
+
+    <div id="camera-box">
+      <video id="camera-video" autoplay muted playsinline></video>
+      <canvas id="camera-canvas"></canvas>
+      <div class="cam-placeholder" id="cam-placeholder">
+        <span class="cam-icon">📷</span>
+        Camera chưa kết nối<br>
+        <span style="font-size:10px;">Nhấn "Mở Camera" để bắt đầu</span>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="status-dot off" id="cam-dot"></span>
+      <span id="cam-status-text" style="font-size:12px;font-family:'Share Tech Mono',monospace;">Camera chưa kết nối</span>
+    </div>
+
+    <div class="cam-controls">
+      <span class="label-small">Index:</span>
+      <input class="cam-index" id="cam-index" type="number" value="0" min="0" max="9">
+      <button class="btn btn-purple" id="btn-cam-open"  style="flex:1;">📷 Mở Camera</button>
+      <button class="btn btn-red"    id="btn-cam-close" style="flex:1;" disabled>⏹ Đóng</button>
+    </div>
+
+    <button class="btn btn-blue" id="btn-screenshot" disabled style="display:flex;align-items:center;justify-content:center;gap:10px;">
+      📸 Chụp màn hình &nbsp;<span style="font-size:10px;opacity:.7;">(F2 hoặc Ctrl+Shift+S)</span>
+    </button>
+
+    <div>
+      <div class="label-small" style="margin-bottom:6px;">Phát hiện vi phạm</div>
+      <div class="checkbox-row">
+        <label><input type="checkbox" id="cb-redlight" checked> <span style="color:#ff9999;">Vượt đèn đỏ</span></label>
+        <label><input type="checkbox" id="cb-lane"     checked> <span style="color:#ffd080;">Đi sai làn</span></label>
+      </div>
+    </div>
+
+    <div style="font-size:12px;color:var(--muted);font-family:'Share Tech Mono',monospace;background:#060b14;padding:8px;border-radius:4px;border:1px solid var(--border);line-height:1.7;">
+        💡 Yêu cầu mở bằng VSCode Live Server (http://127.0.0.1:5500)<br>
+        🔍 Phát hiện: Motion detection tại các Zone<br>
+        📌 Tọa độ điểm bắt vi phạm đã <span style="color:#00e676;">cố định</span> ở dưới.
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+      <div style="background:#1a0505;border:1px solid #551111;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ff4444;font-weight:bold;">■ STOP 1</span>
+          <button id="zone-toggle-stop1" onclick="toggleZone('stop1')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ff4444;background:transparent;color:#ff9999;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0505;border:1px solid #441111;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ff7777;font-weight:bold;">■ STOP 2</span>
+          <button id="zone-toggle-stop2" onclick="toggleZone('stop2')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ff7777;background:transparent;color:#ff9999;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0505;border:1px solid #551111;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#dd2222;font-weight:bold;">■ STOP 3</span>
+          <button id="zone-toggle-stop3" onclick="toggleZone('stop3')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #dd2222;background:transparent;color:#ff9999;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0505;border:1px solid #331111;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ffaaaa;font-weight:bold;">■ STOP 4</span>
+          <button id="zone-toggle-stop4" onclick="toggleZone('stop4')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ffaaaa;background:transparent;color:#ff9999;cursor:pointer;">ON</button>
+        </div>
+      </div>
+
+      <div style="background:#1a0e00;border:1px solid #554400;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ffa500;font-weight:bold;">■ LANE 1</span>
+          <button id="zone-toggle-lane1" onclick="toggleZone('lane1')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ffa500;background:transparent;color:#ffd080;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0e00;border:1px solid #554400;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ffc832;font-weight:bold;">■ LANE 2</span>
+          <button id="zone-toggle-lane2" onclick="toggleZone('lane2')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ffc832;background:transparent;color:#ffd080;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0e00;border:1px solid #443300;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#c88200;font-weight:bold;">■ LANE 3</span>
+          <button id="zone-toggle-lane3" onclick="toggleZone('lane3')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #c88200;background:transparent;color:#ffd080;cursor:pointer;">ON</button>
+        </div>
+      </div>
+      <div style="background:#1a0e00;border:1px solid #443300;border-radius:4px;padding:7px;font-size:11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span style="color:#ffdca0;font-weight:bold;">■ LANE 4</span>
+          <button id="zone-toggle-lane4" onclick="toggleZone('lane4')" style="font-size:9px;padding:1px 5px;border-radius:3px;border:1px solid #ffdca0;background:transparent;color:#ffd080;cursor:pointer;">ON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">📊 Dashboard</div>
+
+    <div>
+      <div class="label-small" style="margin-bottom:6px;">Mật độ xe (timing web)</div>
+      <div class="density-row">
+        <div class="density-bar-wrap"><div id="density-bar-fill"></div></div>
+        <div id="density-val" style="color:var(--green);">30%</div>
+      </div>
+      <input type="range" id="density-slider" min="0" max="100" value="30" style="margin-top:6px;">
+    </div>
+
+    <hr class="sep">
+    <div class="label-small">Vi phạm hôm nay</div>
+    <div class="stat-row">
+      <span class="stat-label">🔴 Vượt đèn đỏ</span>
+      <span class="stat-count stat-red" id="count-red">0</span>
+    </div>
+    <div class="stat-row">
+      <span class="stat-label">⚠️ Đi sai làn</span>
+      <span class="stat-count stat-orange" id="count-lane">0</span>
+    </div>
+
+    <hr class="sep">
+    <div class="timing-note">
+      ⏱ Mật độ cao → đèn xanh DÀI / đèn đỏ NGẮN<br>
+      ⏱ Mật độ thấp → đèn xanh NGẮN / đèn đỏ DÀI<br>
+      📡 PIC điều khiển timer riêng từ cấu hình gửi xuống
+    </div>
+
+    <details open>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">📸 DANH SÁCH VI PHẠM</summary>
+      <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+        <button class="btn btn-red" id="btn-export" style="margin-top:auto;">⬇ Xuất CSV</button>
+        <div id="violation-list">
+          <div style="color:var(--muted);font-size:12px;font-family:'Share Tech Mono',monospace;text-align:center;padding:20px 0;">CHƯA CÓ VI PHẠM NÀO</div>
+        </div>
+      </div>
+    </details>
+
+    <hr class="sep">
+    <details>
+      <summary style="color:var(--accent);cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:11px;user-select:none;">📸 Ảnh chụp màn hình</summary>
+      <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+        <div id="screenshot-gallery">
+          <div style="color:var(--muted);font-size:12px;font-family:'Share Tech Mono',monospace;text-align:center;padding:16px 0;">Chưa có ảnh chụp nào</div>
+        </div>
+        <button class="btn btn-blue" id="btn-clear-snaps" style="font-size:11px;padding:6px;">🗑 Xóa tất cả ảnh</button>
+      </div>
+    </details>
+  </div>
+</div>
+
+<div id="fullscreen-map-modal" class="fullscreen-modal hidden">
+    <div class="fs-map-header">
+        <h2 style="font-family:'Orbitron', monospace; margin:0; font-size:18px; color:var(--accent);">🗺️ BẢN ĐỒ MẬT ĐỘ GIAO THÔNG</h2>
+        <div style="display:flex; align-items:center; gap:15px;">
+            <span class="map-time" id="map-live-time" style="font-size:15px;">00:00:00</span>
+            <button class="btn-close-fs" onclick="closeFullscreenMap()">✖ ĐÓNG</button>
+        </div>
+    </div>
+    
+    <div class="map-dashboard" style="border:none; border-radius:0; box-shadow:none; flex:1; display:flex; flex-direction:column; margin:0; padding: 0;">
+        
+        <div class="map-canvas-wrapper" style="flex: 1; width: 100%; position: relative; overflow: hidden;">
+            <div id="real-map-container" style="width: 100%; height: 100%; position: absolute; top:0; left:0; z-index: 1;"></div>
+            
+            <div id="smart-alert-popup" class="smart-alert hidden">
+                <div class="alert-header">⚠️ CẢNH BÁO TẮC NGHẼN</div>
+                <div class="alert-body" id="alert-msg">Đang xử lý dữ liệu...</div>
+                <div class="alert-footer" id="alert-hint">Vui lòng chờ...</div>
+            </div>
+
+            <div id="left-stats-panel" class="floating-panel left-panel hidden">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 10px;">
+                    <div style="font-size:11px; font-weight:bold; color:#555; text-transform:uppercase;">📊 Tình trạng chung</div>
+                </div>
+                <div class="stats-overview-vertical">
+                    <div class="stat-box"><span class="s-label">Tắc nghẽn</span><span class="s-val" id="val-jam-km" style="color:#ff2d2d">0.0 km</span></div>
+                    <div class="stat-box"><span class="s-label">Thông thoáng</span><span class="s-val" id="val-clear-pct" style="color:#00e676">100%</span></div>
+                </div>
+            </div>
+
+            <div id="right-panel" class="floating-panel right-panel hidden">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; padding-bottom:10px; border-bottom: 1px solid #eee;">
+                    <h3 id="right-panel-title" style="margin:0; font-size: 14px; color: var(--accent); text-transform: uppercase; font-family: 'Orbitron', monospace;">THÔNG TIN ĐƯỜNG</h3>
+                    <div style="cursor:pointer; color:#ff2d2d; font-weight:bold; font-size:18px; line-height:1;" onclick="closePanels()">✖</div>
+                </div>
+
+                <div class="map-controls" style="margin-bottom: 12px;">
+                    <span style="font-size:11px; font-weight:bold; color:#555; display:block; margin-bottom:5px;">Lọc dữ liệu (Tuyến này):</span>
+                    <select id="map-mode" class="map-select">
+                        <option value="current">Hiện tại (Real-time)</option>
+                        <option value="custom">Tùy chỉnh thời gian</option>
+                    </select>
+                </div>
+
+                <div id="time-slider-container" class="time-filter-row hidden" style="margin-bottom: 12px; padding-top:0; border-top:none;">
+                    <div class="filter-header">
+                        <span style="font-size: 11px; color:#555;">Kéo mốc thời gian: <b id="lbl-time-filter" style="color:var(--accent); font-size:12px;">12h</b></span>
+                    </div>
+                    <input type="range" id="time-slider" min="0" max="23" value="12" class="time-slider">
+                </div>
+
+                <div class="chart-container-float" style="margin-bottom:0;">
+                    <div class="chart-title">SỐ LƯỢNG XE TRUNG BÌNH (0h - 23h)</div>
+                    <div id="chart-wrapper" style="position: relative; width: 100%; height: 180px;">
+                        <div id="hourly-chart" class="chart-area" style="width: 100%; height: 100%;"></div>
+                        <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+                    </div>
+                </div>
+            </div>
+            
+        </div>
+    </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
